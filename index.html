@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard LatinGroup | Control Presupuestal</title>
+    
+    <!-- 1. React & ReactDOM -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js" crossorigin="anonymous"></script>
+    
+    <!-- 2. Babel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js" crossorigin="anonymous"></script>
+    
+    <!-- 3. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: { 50: '#f0f9ff', 100: '#e0f2fe', 500: '#0ea5e9', 600: '#0284c7', 800: '#075985', 900: '#0c4a6e' }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- 4. SheetJS -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" crossorigin="anonymous"></script>
+
+    <!-- 5. Recharts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/prop-types/15.8.1/prop-types.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/recharts/2.12.7/Recharts.min.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { background-color: #f1f5f9; font-family: 'Inter', system-ui, sans-serif; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        .sidebar-item { transition: all 0.2s; }
+        .sidebar-item:hover, .sidebar-item.active { background-color: rgba(255,255,255,0.1); border-left: 4px solid #38bdf8; }
+        .sidebar-item.active { background-color: rgba(255,255,255,0.15); }
+        .animate-in { animation: fadeIn 0.4s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body class="h-screen overflow-hidden flex text-gray-800">
+    <div id="root" class="w-full h-full"></div>
+
+    <script type="text/babel">
+        const TIPO_CAMBIO = 3.7;
+        const { useState, useMemo, useEffect } = React;
+        const { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } = window.Recharts || {};
+
+        // --- ICONOS ---
+        const Icons = {
+            Home: () => <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>,
+            Table: () => <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>,
+            Upload: () => <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>,
+            Filter: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"/></svg>,
+            Download: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>,
+            Check: () => <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M5 13l4 4L19 7"/></svg>
+        };
+
+        const QUARTER_MAP = {
+            'ENERO': 'Q1', 'JANUARY': 'Q1', 'ENE': 'Q1', 'JAN': 'Q1',
+            'FEBRERO': 'Q1', 'FEBRUARY': 'Q1', 'FEB': 'Q1',
+            'MARZO': 'Q1', 'MARCH': 'Q1', 'MAR': 'Q1',
+            'ABRIL': 'Q2', 'APRIL': 'Q2', 'ABR': 'Q2', 'APR': 'Q2',
+            'MAYO': 'Q2', 'MAY': 'Q2',
+            'JUNIO': 'Q2', 'JUNE': 'Q2', 'JUN': 'Q2',
+            'JULIO': 'Q3', 'JULY': 'Q3', 'JUL': 'Q3',
+            'AGOSTO': 'Q3', 'AUGUST': 'Q3', 'AGO': 'Q3', 'AUG': 'Q3',
+            'SEPTIEMBRE': 'Q3', 'SETIEMBRE': 'Q3', 'SEPTEMBER': 'Q3', 'SEP': 'Q3',
+            'OCTUBRE': 'Q4', 'OCTOBER': 'Q4', 'OCT': 'Q4',
+            'NOVIEMBRE': 'Q4', 'NOVEMBER': 'Q4', 'NOV': 'Q4',
+            'DICIEMBRE': 'Q4', 'DECEMBER': 'Q4', 'DIC': 'Q4', 'DEC': 'Q4'
+        };
+
+        // --- UTILIDADES ---
+        const formatCurrency = (val) => new Intl.NumberFormat('es-PE', { style: 'currency', currency: 'PEN', maximumFractionDigits: 0 }).format(val);
+        const formatPercent = (val) => `${val.toFixed(1)}%`;
+        
+        // --- COMPONENTE GAUGE CIRCULAR ---
+        const CircularMetric = ({ label, value, subLabel, colorClass, strokeColor }) => {
+            const radius = 36;
+            const circumference = 2 * Math.PI * radius;
+            const progress = Math.min(value, 100);
+            const offset = circumference - (progress / 100) * circumference;
+            
+            return (
+                <div className="flex flex-col items-center p-4 bg-white rounded-xl shadow-sm border border-gray-100">
+                    <div className="relative w-24 h-24 mb-2">
+                        <svg className="w-full h-full transform -rotate-90">
+                            <circle cx="48" cy="48" r={radius} stroke="#e2e8f0" strokeWidth="8" fill="none" />
+                            <circle cx="48" cy="48" r={radius} stroke={strokeColor} strokeWidth="8" fill="none" 
+                                strokeDasharray={circumference} 
+                                strokeDashoffset={offset} 
+                                strokeLinecap="round"
+                                className="transition-all duration-1000 ease-out"
+                            />
+                        </svg>
+                        <div className="absolute top-0 left-0 w-full h-full flex flex-col items-center justify-center">
+                            <span className={`text-lg font-bold ${colorClass}`}>{value.toFixed(0)}%</span>
+                        </div>
+                    </div>
+                    <span className="text-sm font-semibold text-gray-700">{label}</span>
+                    <span className="text-xs text-gray-500">{subLabel}</span>
+                </div>
+            );
+        };
+
+        // --- APP PRINCIPAL ---
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('upload'); // summary, details, upload
+            const [data, setData] = useState(null);
+            
+            // Filtros Globales
+            const [clientFilter, setClientFilter] = useState('ALL');
+            const [mediaFilter, setMediaFilter] = useState('ALL');
+            const [quarterFilter, setQuarterFilter] = useState('ALL');
+            const [monthFilter, setMonthFilter] = useState('ALL');
+
+            const processFiles = (realData) => {
+                setData(realData);
+                setActiveTab('summary');
+            };
+
+            // Filtrado de Datos
+            const filteredData = useMemo(() => {
+                if (!data) return [];
+                return data.filter(item => {
+                    const matchClient = clientFilter === 'ALL' || item.Cliente === clientFilter;
+                    const matchMedia = mediaFilter === 'ALL' || item.Medio === mediaFilter;
+                    const matchQuarter = quarterFilter === 'ALL' || item.Quarter === quarterFilter;
+                    const matchMonth = monthFilter === 'ALL' || item.Mes === monthFilter;
+                    return matchClient && matchMedia && matchQuarter && matchMonth;
+                });
+            }, [data, clientFilter, mediaFilter, quarterFilter, monthFilter]);
+
+            // Listas para dropdowns
+            const uniqueClients = useMemo(() => data ? ['ALL', ...new Set(data.map(d => d.Cliente))].sort() : [], [data]);
+            const uniqueMedia = useMemo(() => data ? ['ALL', ...new Set(data.map(d => d.Medio))].sort() : [], [data]);
+            const uniqueMonths = useMemo(() => data ? ['ALL', ...new Set(data.map(d => d.Mes))].sort() : [], [data]);
+
+            return (
+                <div className="flex h-full w-full">
+                    {/* SIDEBAR */}
+                    <aside className="w-64 bg-brand-900 text-white flex flex-col shadow-2xl z-20 flex-shrink-0">
+                        <div className="p-6 border-b border-brand-800 flex items-center space-x-3">
+                            <div className="bg-brand-500 p-1.5 rounded-lg">
+                                <svg className="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+                            </div>
+                            <span className="text-xl font-bold tracking-tight">LatinGroup</span>
+                        </div>
+                        
+                        <nav className="flex-1 py-6 space-y-2 px-3">
+                            <SidebarBtn id="summary" label="Resumen Ejecutivo" icon={<Icons.Home/>} active={activeTab} setTab={setActiveTab} disabled={!data} />
+                            <SidebarBtn id="details" label="Detalle de Datos" icon={<Icons.Table/>} active={activeTab} setTab={setActiveTab} disabled={!data} />
+                            
+                            <div className="pt-4 mt-4 border-t border-brand-800">
+                                <SidebarBtn id="upload" label="Carga / Config" icon={<Icons.Upload/>} active={activeTab} setTab={setActiveTab} />
+                            </div>
+                        </nav>
+
+                        <div className="p-4 bg-brand-800 text-xs text-brand-200">
+                            v5.4 LatinGroup Dash<br/>
+                            <span className="opacity-75">Control Bimoneda Final</span>
+                        </div>
+                    </aside>
+
+                    {/* MAIN CONTENT AREA */}
+                    <main className="flex-1 flex flex-col bg-gray-50 h-full overflow-hidden w-full">
+                        
+                        {/* TOP BAR (FILTROS) */}
+                        {activeTab !== 'upload' && data && (
+                            <header className="bg-white border-b border-gray-200 px-8 py-4 flex flex-wrap items-center justify-between shadow-sm z-10 gap-4">
+                                <div className="flex items-center space-x-2 text-gray-500">
+                                    <Icons.Filter />
+                                    <span className="font-semibold text-sm uppercase tracking-wide">Filtros Globales:</span>
+                                </div>
+                                <div className="flex flex-wrap space-x-3 gap-y-2">
+                                    <SelectFilter value={quarterFilter} onChange={setQuarterFilter} options={['ALL', 'Q1', 'Q2', 'Q3', 'Q4']} label="Trimestre" />
+                                    <SelectFilter value={monthFilter} onChange={setMonthFilter} options={uniqueMonths} label="Mes" />
+                                    <SelectFilter value={clientFilter} onChange={setClientFilter} options={uniqueClients} label="Cliente" />
+                                    <SelectFilter value={mediaFilter} onChange={setMediaFilter} options={uniqueMedia} label="Medio" />
+                                </div>
+                            </header>
+                        )}
+
+                        {/* CONTENT VIEWPORT */}
+                        <div className="flex-1 overflow-y-auto p-8 relative">
+                            {activeTab === 'upload' && <UploadSection onDataProcessed={processFiles} />}
+                            
+                            {/* SECCIÓN 1: RESUMEN EJECUTIVO (Todo Consolidado) */}
+                            {activeTab === 'summary' && data && (
+                                <SummarySection data={filteredData} fullData={data} />
+                            )}
+
+                            {/* SECCIÓN 2: DETALLE DE DATOS (Solo Tabla) */}
+                            {activeTab === 'details' && data && (
+                                <DetailsSection data={filteredData} />
+                            )}
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        // --- SUB-COMPONENTES ---
+
+        const SidebarBtn = ({ id, label, icon, active, setTab, disabled }) => (
+            <button 
+                onClick={() => !disabled && setTab(id)}
+                disabled={disabled}
+                className={`w-full flex items-center space-x-3 px-4 py-3 rounded-xl sidebar-item
+                    ${active === id ? 'active text-white font-semibold' : 'text-brand-100 hover:text-white'}
+                    ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}
+                `}
+            >
+                {icon}
+                <span>{label}</span>
+            </button>
+        );
+
+        const SelectFilter = ({ value, onChange, options, label }) => (
+            <div className="relative">
+                <select 
+                    value={value} 
+                    onChange={(e) => onChange(e.target.value)}
+                    className="block appearance-none w-40 bg-gray-50 border border-gray-300 hover:border-brand-500 text-gray-700 py-2 px-3 pr-8 rounded-lg leading-tight focus:outline-none focus:bg-white focus:border-brand-500 text-sm font-medium transition-colors"
+                >
+                    <option value="ALL">Todos ({label})</option>
+                    {options.filter(o => o !== 'ALL').map(o => <option key={o} value={o}>{o}</option>)}
+                </select>
+                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
+                    <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                </div>
+            </div>
+        );
+
+        // --- 1. SECCIÓN UPLOAD ---
+        const UploadSection = ({ onDataProcessed }) => {
+            const [fileReal, setFileReal] = useState(null);
+            const [fileBudget, setFileBudget] = useState(null);
+            const [processing, setProcessing] = useState(false);
+            const [error, setError] = useState(null);
+
+            const handleProcess = async () => {
+                setProcessing(true); setError(null);
+                try {
+                    const readExcel = (file) => new Promise((res, rej) => {
+                        const r = new FileReader();
+                        r.onload = e => {
+                            try {
+                                const wb = XLSX.read(e.target.result, {type:'array', cellDates: true});
+                                res(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:""}));
+                            } catch(err) { rej(err); }
+                        };
+                        r.readAsArrayBuffer(file);
+                    });
+
+                    const rawReal = await readExcel(fileReal);
+                    const rawBudget = await readExcel(fileBudget);
+                    
+                    const normalize = (rows) => {
+                        return rows.map(r => {
+                            return Object.keys(r).reduce((acc, key) => ({...acc, [key.trim().toUpperCase()]: r[key]}), {});
+                        });
+                    };
+
+                    const nReal = normalize(rawReal);
+                    const nBudget = normalize(rawBudget);
+
+                    const parseMonth = (val) => {
+                        if (!val) return "";
+                        let date;
+                        if (val instanceof Date) {
+                            date = val;
+                        } else {
+                            const num = parseFloat(val);
+                            if (!isNaN(num) && num > 20000) {
+                                date = new Date((num - 25569) * 86400000);
+                            }
+                        }
+                        
+                        if (date && !isNaN(date)) {
+                            return date.toLocaleString('es-ES', { month: 'long' }).toUpperCase();
+                        }
+                        return String(val).trim().toUpperCase();
+                    };
+
+                    const cleanHeader = (h) => h.toString().trim().toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+                    const map = new Map();
+
+                    const getKey = (r) => {
+                        const keys = Object.keys(r);
+                        
+                        const getVal = (aliases) => {
+                            const foundKey = keys.find(k => {
+                                const cleanK = cleanHeader(k);
+                                return aliases.some(alias => cleanK.includes(alias));
+                            });
+                            return foundKey ? r[foundKey] : null;
+                        };
+
+                        const mesVal = getVal(['MES', 'MONTH']);
+                        
+                        const factKey = keys.find(k => {
+                            const ck = cleanHeader(k);
+                            return ck.includes('FACT') || ck.includes('RAZ') || ck.includes('RUC') || ck.includes('SOC') || ck.includes('BILL');
+                        });
+                        
+                        const cliKey = keys.find(k => {
+                            const ck = cleanHeader(k);
+                            return (ck.includes('CLIEN') || ck.includes('TITU') || ck.includes('CUST')) && 
+                                   !ck.includes('FACT') && !ck.includes('RAZ') && !ck.includes('RUC');
+                        });
+
+                        const medVal = getVal(['MEDIO', 'TYPE', 'CANAL']);
+
+                        return { 
+                            mes: parseMonth(mesVal), 
+                            cli: cliKey ? r[cliKey]?.toString().trim().toUpperCase() : "---", 
+                            med: medVal ? medVal.toString().trim().toUpperCase() : "---",
+                            cliFact: factKey ? r[factKey]?.toString().trim().toUpperCase() : "---"
+                        };
+                    };
+
+                    const budgetRaw = rawBudget;
+                    budgetRaw.forEach(r => {
+                        const {mes, cli, med, cliFact} = getKey(r);
+                        if(!mes || !cli) return;
+                        
+                        const presKey = Object.keys(r).find(k => cleanHeader(k).includes('PRESUP') || cleanHeader(k).includes('BUDGET'));
+                        const val = presKey ? parseFloat(String(r[presKey]).replace(/[^0-9.-]/g, '')) || 0 : 0;
+                        
+                        const key = `${mes}_${cli}_${med}`;
+                        if(!map.has(key)) map.set(key, {id:key, Mes:mes, Cliente:cli, Medio:med, Presupuesto:0, Real:0, ClienteFacturado: cliFact});
+                        
+                        map.get(key).Presupuesto += val;
+                        if (map.get(key).ClienteFacturado === "---" && cliFact !== "---") map.get(key).ClienteFacturado = cliFact;
+                    });
+
+                    const realRaw = rawReal;
+                    realRaw.forEach(r => {
+                        const {mes, cli, med, cliFact} = getKey(r);
+                        if(!mes || !cli) return;
+                        
+                        const solKey = Object.keys(r).find(k => cleanHeader(k).includes('SOLES') || cleanHeader(k).includes('PEN'));
+                        const usdKey = Object.keys(r).find(k => cleanHeader(k).includes('DOLAR') || cleanHeader(k).includes('USD'));
+                        
+                        const soles = solKey ? parseFloat(String(r[solKey]).replace(/[^0-9.-]/g, '')) || 0 : 0;
+                        const usd = usdKey ? parseFloat(String(r[usdKey]).replace(/[^0-9.-]/g, '')) || 0 : 0;
+                        
+                        const key = `${mes}_${cli}_${med}`;
+                        if(!map.has(key)) map.set(key, {id:key, Mes:mes, Cliente:cli, Medio:med, Presupuesto:0, Real:0, ClienteFacturado: cliFact});
+                        
+                        const entry = map.get(key);
+                        entry.Real += (soles + (usd * 3.7));
+                        
+                        if (cliFact !== "---") entry.ClienteFacturado = cliFact;
+                    });
+
+                    const finalData = Array.from(map.values()).map(d => {
+                        // Formula: Real - Presupuesto
+                        // Positivo (+) = VERDE
+                        // Negativo (-) = ROJO
+                        const variacion = d.Real - d.Presupuesto;
+                        const varPct = d.Presupuesto !== 0 ? (variacion / d.Presupuesto) * 100 : 0;
+                        const ejecucion = d.Presupuesto !== 0 ? (d.Real / d.Presupuesto) * 100 : (d.Real > 0 ? 100 : 0);
+
+                        return {
+                            ...d,
+                            Variacion: variacion,
+                            VariacionPct: varPct,
+                            EjecucionPct: ejecucion,
+                            // StatusColor: Negativo = Rojo, Positivo = Verde
+                            StatusColor: variacion < 0 ? 'bg-red-500' : 'bg-green-500', 
+                            Quarter: QUARTER_MAP[d.Mes] || 'OTRO'
+                        };
+                    });
+
+                    onDataProcessed(finalData);
+
+                } catch (err) {
+                    console.error(err);
+                    setError("Error de proceso. Verifica las columnas de los archivos.");
+                    setProcessing(false);
+                }
+            };
+
+            return (
+                <div className="max-w-4xl mx-auto pt-10 animate-in">
+                    <div className="text-center mb-12">
+                        <h2 className="text-3xl font-bold text-gray-800">LatinGroup | Control de Gestión</h2>
+                        <p className="text-gray-500 mt-2">Carga tus matrices de ejecución y presupuesto.</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-8 mb-8">
+                        <DropZone title="1. Ejecución Real" file={fileReal} setFile={setFileReal} />
+                        <DropZone title="2. Presupuesto" file={fileBudget} setFile={setFileBudget} />
+                    </div>
+                    {error && <div className="bg-red-50 text-red-600 p-4 rounded-lg mb-6 text-center">{error}</div>}
+                    <div className="text-center">
+                        <button onClick={handleProcess} disabled={processing || !fileReal || !fileBudget} className="bg-brand-600 text-white px-10 py-4 rounded-xl shadow-lg hover:bg-brand-700 disabled:opacity-50 font-bold text-lg transition-transform hover:-translate-y-1">
+                            {processing ? 'Procesando Motor...' : 'Generar Dashboard'}
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const DropZone = ({ title, file, setFile }) => (
+            <div className={`border-2 border-dashed rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition-colors ${file ? 'border-green-400 bg-green-50' : 'border-gray-300 hover:border-brand-400 bg-white'}`} onClick={(e) => e.currentTarget.querySelector('input').click()}>
+                <input type="file" className="hidden" accept=".xlsx,.csv" onChange={e => setFile(e.target.files[0])} />
+                <div className={`p-4 rounded-full mb-3 ${file ? 'bg-green-200 text-green-700' : 'bg-gray-100 text-gray-400'}`}>
+                    {file ? <Icons.Check/> : <Icons.Upload/>}
+                </div>
+                <h3 className="font-semibold text-gray-700">{title}</h3>
+                <p className="text-sm text-gray-500 mt-1">{file ? file.name : 'Click o Arrastrar'}</p>
+            </div>
+        );
+
+
+        // --- 2. SECCIÓN RESUMEN EJECUTIVO (VISUAL + KPIs + TABLA) ---
+        const SummarySection = ({ data }) => {
+            const stats = useMemo(() => {
+                const bud = data.reduce((a, b) => a + b.Presupuesto, 0);
+                const real = data.reduce((a, b) => a + b.Real, 0);
+                // Formula: Real - Presupuesto (Neg = Rojo, Pos = Verde)
+                const variance = real - bud; 
+                return { bud, real, var: variance, exec: bud ? (real/bud)*100 : 0 };
+            }, [data]);
+
+            // Datos para Gráficos
+            const clientData = useMemo(() => {
+                const m = {};
+                data.forEach(d => {
+                    if(!m[d.Cliente]) m[d.Cliente] = { name: d.Cliente, Presupuesto: 0, Real: 0 };
+                    m[d.Cliente].Presupuesto += d.Presupuesto;
+                    m[d.Cliente].Real += d.Real;
+                });
+                return Object.values(m).sort((a,b) => b.Real - a.Real).slice(0, 10);
+            }, [data]);
+
+            // Top 5 Medios + Otros
+            const mediaData = useMemo(() => {
+                const m = {};
+                data.forEach(d => {
+                    if(!m[d.Medio]) m[d.Medio] = 0;
+                    m[d.Medio] += d.Real;
+                });
+                let sorted = Object.keys(m).map(k => ({ name: k, value: m[k] })).sort((a,b) => b.value - a.value);
+                if (sorted.length > 5) {
+                    const top5 = sorted.slice(0, 5);
+                    const others = sorted.slice(5).reduce((acc, curr) => acc + curr.value, 0);
+                    top5.push({ name: 'OTROS', value: others });
+                    return top5;
+                }
+                return sorted;
+            }, [data]);
+
+            const COLORS = ['#0ea5e9', '#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#64748b', '#94a3b8'];
+
+            // Cálculo Trimestral
+            const quarterStats = useMemo(() => {
+                const qs = ['Q1', 'Q2', 'Q3', 'Q4'];
+                return qs.map(q => {
+                    const d = data.filter(i => i.Quarter === q);
+                    const b = d.reduce((acc, i) => acc + i.Presupuesto, 0);
+                    const r = d.reduce((acc, i) => acc + i.Real, 0);
+                    return { label: q, pct: b ? (r/b)*100 : 0 };
+                });
+            }, [data]);
+
+            const exportExcel = () => {
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Resumen_Consolidado");
+                XLSX.writeFile(wb, "Reporte_LatinGroup_Resumen.xlsx");
+            };
+
+            return (
+                <div className="space-y-8 animate-in pb-10">
+                    {/* Header Ejecutivo */}
+                    <div>
+                        <h2 className="text-2xl font-bold text-gray-800 mb-2">Visión Ejecutiva</h2>
+                        <p className="text-gray-500 text-sm">Panorama financiero consolidado (Soles + Dólares).</p>
+                    </div>
+
+                    {/* FILA 1: KPIs Principales */}
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                        <KPICardBig title="Presupuesto Asignado" value={formatCurrency(stats.bud)} icon="💰" color="bg-gray-800" />
+                        <KPICardBig title="Ejecución Real" value={formatCurrency(stats.real)} icon="📉" color="bg-blue-600" />
+                        
+                        {/* KPI Variación: Positivo = Verde, Negativo = Rojo */}
+                        <KPICardBig 
+                            title="Variación Neta" 
+                            value={formatCurrency(stats.var)} 
+                            icon="📊" 
+                            color={stats.var < 0 ? "bg-red-500" : "bg-emerald-500"} 
+                        />
+                        
+                        <KPICardBig title="% Cumplimiento" value={formatPercent(stats.exec)} icon="🎯" color={stats.exec > 100 ? "bg-red-500" : "bg-emerald-500"} />
+                    </div>
+
+                    {/* FILA 2: Ejecución Trimestral */}
+                    <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                        <h3 className="text-lg font-bold text-gray-800 mb-6 border-l-4 border-brand-500 pl-3">Semáforo de Ejecución Trimestral</h3>
+                        <div className="flex flex-wrap justify-around gap-6">
+                            {quarterStats.map(q => (
+                                <CircularMetric 
+                                    key={q.label} 
+                                    label={`Trimestre ${q.label}`} 
+                                    value={q.pct} 
+                                    subLabel={q.pct > 100 ? 'Exceso' : 'En Rango'}
+                                    colorClass={q.pct > 100 ? 'text-red-500' : 'text-emerald-600'}
+                                    strokeColor={q.pct > 100 ? '#ef4444' : '#059669'}
+                                />
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* FILA 3: Gráficos Estratégicos */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                            <h4 className="font-bold text-gray-700 mb-4 border-b pb-2">Top 10 Clientes (Presupuesto vs Real)</h4>
+                            <div className="h-80 w-full">
+                                <ResponsiveContainer>
+                                    <BarChart data={clientData} margin={{top:20, bottom: 20}}>
+                                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                        <XAxis dataKey="name" tick={{fontSize:10}} angle={-15} textAnchor="end" />
+                                        <YAxis tickFormatter={v => `${(v/1000).toFixed(0)}k`} />
+                                        <Tooltip formatter={v => formatCurrency(v)} />
+                                        <Legend />
+                                        <Bar dataKey="Presupuesto" fill="#cbd5e1" radius={[4,4,0,0]} />
+                                        <Bar dataKey="Real" fill="#0ea5e9" radius={[4,4,0,0]} />
+                                    </BarChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+
+                        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                            <h4 className="font-bold text-gray-700 mb-4 border-b pb-2">Top 5 Medios + Otros (Share of Spending)</h4>
+                            <div className="h-80 w-full">
+                                <ResponsiveContainer>
+                                    <PieChart>
+                                        <Pie data={mediaData} innerRadius={60} outerRadius={100} paddingAngle={5} dataKey="value">
+                                            {mediaData.map((e,i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                                        </Pie>
+                                        <Tooltip formatter={v => formatCurrency(v)} />
+                                        <Legend layout="vertical" verticalAlign="middle" align="right"/>
+                                    </PieChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* FILA 4: TABLA DE DETALLES (Integrada) */}
+                    <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
+                        <div className="flex justify-between items-center mb-6">
+                            <h3 className="text-lg font-bold text-gray-800 border-l-4 border-brand-500 pl-3">Detalle de Registros</h3>
+                            <button onClick={exportExcel} className="flex items-center space-x-2 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm shadow hover:bg-emerald-700 transition">
+                                <Icons.Download /> <span>Exportar</span>
+                            </button>
+                        </div>
+                        <div className="overflow-x-auto max-h-[500px]">
+                            <table className="w-full text-left border-collapse">
+                                <thead className="bg-gray-100 sticky top-0 z-10">
+                                    <tr className="text-xs uppercase text-gray-500 font-semibold shadow-sm">
+                                        <th className="px-6 py-4">Mes</th>
+                                        <th className="px-6 py-4">Cliente Titular</th>
+                                        <th className="px-6 py-4 bg-yellow-50 text-yellow-800">C. Facturado</th>
+                                        <th className="px-6 py-4">Medio</th>
+                                        <th className="px-6 py-4 text-right">Presupuesto</th>
+                                        <th className="px-6 py-4 text-right">Real</th>
+                                        <th className="px-6 py-4 text-right">Var (S/)</th>
+                                        <th className="px-6 py-4 text-right">Var (%)</th>
+                                        <th className="px-6 py-4 text-center">Estado</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100 text-sm">
+                                    {data.slice(0, 500).map((row, idx) => (
+                                        <tr key={idx} className="hover:bg-gray-50 transition">
+                                            <td className="px-6 py-3 font-medium text-gray-900">{row.Mes}</td>
+                                            <td className="px-6 py-3 text-gray-600">{row.Cliente}</td>
+                                            <td className="px-6 py-3 font-medium text-gray-800 bg-yellow-50">{row.ClienteFacturado}</td>
+                                            <td className="px-6 py-3"><span className="px-2 py-1 rounded-md bg-blue-50 text-blue-700 text-xs font-bold">{row.Medio}</span></td>
+                                            <td className="px-6 py-3 text-right font-mono text-gray-500">{formatCurrency(row.Presupuesto)}</td>
+                                            <td className="px-6 py-3 text-right font-mono font-medium">{formatCurrency(row.Real)}</td>
+                                            
+                                            {/* POSITIVO = VERDE, NEGATIVO = ROJO */}
+                                            <td className={`px-6 py-3 text-right font-mono font-bold ${row.Variacion < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                                                {formatCurrency(row.Variacion)}
+                                            </td>
+                                            
+                                            <td className={`px-6 py-3 text-right font-mono font-bold ${row.VariacionPct < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                                                {row.VariacionPct > 0 ? '+' : ''}{row.VariacionPct.toFixed(1)}%
+                                            </td>
+
+                                            <td className="px-6 py-3 text-center">
+                                                <span className={`inline-block w-4 h-4 rounded-full ${row.StatusColor}`}></span>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const KPICardBig = ({ title, value, icon, color }) => (
+            <div className={`${color} text-white rounded-2xl p-6 shadow-lg transform transition hover:-translate-y-1 relative overflow-hidden`}>
+                <div className="relative z-10">
+                    <p className="text-blue-100 text-sm font-medium uppercase tracking-wider">{title}</p>
+                    <h3 className="text-3xl font-bold mt-1">{value}</h3>
+                </div>
+                <div className="absolute right-4 top-4 text-4xl opacity-20 filter grayscale">{icon}</div>
+            </div>
+        );
+
+
+        // --- 3. SECCIÓN DETALLES (TABLA INDEPENDIENTE) ---
+        const DetailsSection = ({ data }) => {
+            const exportExcel = () => {
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Data_Consolidada");
+                XLSX.writeFile(wb, "Reporte_LatinGroup.xlsx");
+            };
+
+            return (
+                <div className="animate-in flex flex-col h-full">
+                    <div className="flex justify-between items-center mb-6">
+                        <div>
+                            <h2 className="text-2xl font-bold text-gray-800">Detalle de Registros</h2>
+                            <p className="text-gray-500 text-sm">Visualización granular de los datos filtrados</p>
+                        </div>
+                        <button onClick={exportExcel} className="flex items-center space-x-2 bg-emerald-600 text-white px-5 py-2.5 rounded-lg shadow hover:bg-emerald-700 transition">
+                            <Icons.Download /> <span>Exportar Excel</span>
+                        </button>
+                    </div>
+                    
+                    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex-1">
+                        <div className="overflow-x-auto h-full">
+                            <table className="w-full text-left border-collapse">
+                                <thead className="bg-gray-100 sticky top-0 z-10">
+                                    <tr className="text-xs uppercase text-gray-500 font-semibold shadow-sm">
+                                        <th className="px-6 py-4">Mes</th>
+                                        <th className="px-6 py-4">Cliente Titular</th>
+                                        <th className="px-6 py-4 bg-yellow-50 text-yellow-800">C. Facturado</th>
+                                        <th className="px-6 py-4">Medio</th>
+                                        <th className="px-6 py-4 text-right">Presupuesto</th>
+                                        <th className="px-6 py-4 text-right">Real</th>
+                                        <th className="px-6 py-4 text-right">Var (S/)</th>
+                                        <th className="px-6 py-4 text-right">Var (%)</th>
+                                        <th className="px-6 py-4 text-center">Estado</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100 text-sm">
+                                    {data.slice(0, 500).map((row, idx) => (
+                                        <tr key={idx} className="hover:bg-gray-50 transition">
+                                            <td className="px-6 py-3 font-medium text-gray-900">{row.Mes}</td>
+                                            <td className="px-6 py-3 text-gray-600">{row.Cliente}</td>
+                                            <td className="px-6 py-3 font-medium text-gray-800 bg-yellow-50">{row.ClienteFacturado}</td>
+                                            <td className="px-6 py-3"><span className="px-2 py-1 rounded-md bg-blue-50 text-blue-700 text-xs font-bold">{row.Medio}</span></td>
+                                            <td className="px-6 py-3 text-right font-mono text-gray-500">{formatCurrency(row.Presupuesto)}</td>
+                                            <td className="px-6 py-3 text-right font-mono font-medium">{formatCurrency(row.Real)}</td>
+                                            
+                                            {/* POSITIVO = VERDE, NEGATIVO = ROJO */}
+                                            <td className={`px-6 py-3 text-right font-mono font-bold ${row.Variacion < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                                                {formatCurrency(row.Variacion)}
+                                            </td>
+                                            
+                                            <td className={`px-6 py-3 text-right font-mono font-bold ${row.VariacionPct < 0 ? 'text-red-500' : 'text-emerald-600'}`}>
+                                                {row.VariacionPct > 0 ? '+' : ''}{row.VariacionPct.toFixed(1)}%
+                                            </td>
+
+                                            <td className="px-6 py-3 text-center">
+                                                <span className={`inline-block w-4 h-4 rounded-full ${row.StatusColor}`}></span>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <p className="text-xs text-gray-400 mt-2 text-right">Mostrando primeros 500 registros por relevancia.</p>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
